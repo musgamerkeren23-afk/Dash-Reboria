@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Dash Reboria V7</title>
+
+<style>
+body { margin:0; overflow:hidden; background:#000; font-family:Arial; }
+
+h1 { color:cyan; text-shadow:0 0 10px cyan,0 0 20px cyan; }
+
+#menu, #settings, #skins {
+  position:absolute;
+  width:100%;
+  top:35%;
+  text-align:center;
+  transition:0.3s;
+}
+
+button {
+  padding:12px;
+  margin:5px;
+  background:black;
+  color:cyan;
+  border:1px solid cyan;
+  box-shadow:0 0 10px cyan;
+}
+
+canvas {
+  width:100vw;
+  height:100vh;
+  display:none;
+  background:#050505;
+}
+
+#editorUI {
+  position:absolute;
+  bottom:10px;
+  left:10px;
+  display:none;
+}
+</style>
+</head>
+
+<body>
+
+<!-- MENU -->
+<div id="menu">
+  <h1>DASH REBORIA</h1>
+  <button onclick="startGame()">Play</button>
+  <button onclick="openEditor()">Editor</button>
+  <button onclick="openSkins()">Skins</button>
+  <button onclick="openSettings()">Settings</button>
+</div>
+
+<!-- SKINS -->
+<div id="skins" style="display:none;">
+  <h2 style="color:cyan;">Choose Skin</h2>
+  <div id="skinList"></div>
+  <button onclick="backMenu()">Back</button>
+</div>
+
+<!-- SETTINGS -->
+<div id="settings" style="display:none;">
+  <h2 style="color:cyan;">Settings</h2>
+  <label><input type="checkbox" id="lowDetailToggle"> Low Detail</label><br>
+  <label><input type="checkbox" id="autoDetectToggle" checked> Auto Detect Lag</label><br>
+  <button onclick="backMenu()">Back</button>
+</div>
+
+<!-- EDITOR -->
+<div id="editorUI">
+  <button onclick="setTool('block')">Block</button>
+  <button onclick="setTool('spike')">Spike</button>
+  <button onclick="setTool('pad')">Pad</button>
+  <button onclick="setTool('portal')">Portal</button><br>
+  <button onclick="saveLayout()">Save</button>
+  <button onclick="loadLayout()">Load</button>
+</div>
+
+<canvas id="game"></canvas>
+
+<script>
+let canvas = document.getElementById("game");
+let ctx = canvas.getContext("2d");
+
+canvas.width = innerWidth;
+canvas.height = innerHeight;
+
+let gameState="menu";
+
+// PLAYER
+let player={x:100,y:200,vy:0,jumping:false};
+
+// SYSTEM
+let gravity=0.6,speed=5,cameraX=0;
+
+// OBJECTS
+let blocks=[],spikes=[],pads=[],portals=[];
+
+// INPUT
+let holding=false,currentTool="block";
+
+// SETTINGS
+let lowDetail=false,autoDetect=true;
+
+// SKINS
+let skinsData=[
+ {name:"Default",color:"cyan"},
+ {name:"Fire",color:"red"},
+ {name:"Neon",color:"lime"},
+ {name:"Dark",color:"purple"},
+ {name:"Gold",color:"gold"}
+];
+
+let selectedSkin=0;
+
+// TRAIL
+let trail=[];
+
+// ===== UI =====
+function hideAll(){
+ menu.style.display="none";
+ settings.style.display="none";
+ skins.style.display="none";
+ editorUI.style.display="none";
+ canvas.style.display="none";
+}
+
+function startGame(){
+ gameState="game";
+ hideAll();
+ canvas.style.display="block";
+}
+
+function openEditor(){
+ gameState="editor";
+ hideAll();
+ canvas.style.display="block";
+ editorUI.style.display="block";
+}
+
+function openSettings(){
+ gameState="settings";
+ hideAll();
+ settings.style.display="block";
+}
+
+function openSkins(){
+ gameState="skins";
+ hideAll();
+ skins.style.display="block";
+
+ let list=document.getElementById("skinList");
+ list.innerHTML="";
+ skinsData.forEach((s,i)=>{
+  let btn=document.createElement("button");
+  btn.innerText=s.name;
+  btn.style.color=s.color;
+
+  btn.onclick=()=>{
+   selectedSkin=i;
+   localStorage.setItem("skin",i);
+  };
+
+  list.appendChild(btn);
+ });
+}
+
+function backMenu(){
+ gameState="menu";
+ hideAll();
+ menu.style.display="block";
+}
+
+// LOAD SKIN
+let savedSkin=localStorage.getItem("skin");
+if(savedSkin) selectedSkin=parseInt(savedSkin);
+
+// ===== INPUT =====
+canvas.addEventListener("touchstart", e=>{
+ holding=true;
+
+ if(gameState==="editor"){
+  let x=Math.floor((e.touches[0].clientX+cameraX)/30)*30;
+  let y=Math.floor(e.touches[0].clientY/30)*30;
+
+  if(currentTool==="block") blocks.push({x,y});
+  if(currentTool==="spike") spikes.push({x,y});
+  if(currentTool==="pad") pads.push({x,y});
+  if(currentTool==="portal") portals.push({x,y});
+ }
+});
+
+canvas.addEventListener("touchend",()=>holding=false);
+
+// TOOL
+function setTool(t){currentTool=t;}
+
+// SAVE
+function saveLayout(){
+ localStorage.setItem("level",JSON.stringify({blocks,spikes,pads,portals}));
+}
+function loadLayout(){
+ let d=JSON.parse(localStorage.getItem("level"));
+ if(!d) return;
+ blocks=d.blocks||[];
+ spikes=d.spikes||[];
+ pads=d.pads||[];
+ portals=d.portals||[];
+}
+
+// ===== FPS =====
+let lastTime=0,fps=60,lagTriggered=false;
+function calcFPS(t){
+ fps=1000/(t-lastTime);
+ lastTime=t;
+}
+
+// ===== UPDATE =====
+function update(){
+ if(gameState!=="game") return;
+
+ if(holding && !player.jumping){
+  player.vy=-12;
+  player.jumping=true;
+ }
+
+ player.vy+=gravity;
+ player.y+=player.vy;
+
+ if(player.y>=200){
+  player.y=200;
+  player.vy=0;
+  player.jumping=false;
+ }
+
+ cameraX+=speed;
+
+ // TRAIL
+ trail.push({x:player.x,y:player.y});
+ if(trail.length>10) trail.shift();
+
+ spikes.forEach(s=>{if(hit(player,s)) restart();});
+ pads.forEach(p=>{if(hit(player,p)) player.vy=-15;});
+ portals.forEach(p=>{if(hit(player,p)) gravity*=-1;});
+
+ checkLag();
+}
+
+function hit(a,b){
+ return a.x < b.x-cameraX+30 &&
+        a.x+30 > b.x-cameraX &&
+        a.y < b.y+30 &&
+        a.y+30 > b.y;
+}
+
+function restart(){
+ trail=[];
+ player.y=200;
+ player.vy=0;
+ cameraX=0;
+ alert("MATI 💀");
+}
+
+// ===== LAG =====
+function checkLag(){
+ if(!autoDetect||lagTriggered) return;
+ if(fps<30){
+  lagTriggered=true;
+  setTimeout(()=>{
+   if(confirm("Lag detected 😢 Enable Low Detail?")){
+    lowDetail=true;
+    lowDetailToggle.checked=true;
+   }
+  },100);
+ }
+}
+
+// ===== DRAW =====
+function draw(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+
+ let skin=skinsData[selectedSkin];
+
+ // TRAIL
+ trail.forEach((t,i)=>{
+  ctx.globalAlpha=i/10;
+  ctx.fillStyle=skin.color;
+  ctx.fillRect(t.x,t.y,30,30);
+ });
+ ctx.globalAlpha=1;
+
+ // PLAYER
+ ctx.shadowBlur=20;
+ ctx.shadowColor=skin.color;
+ ctx.fillStyle=skin.color;
+ ctx.fillRect(player.x,player.y,30,30);
+ ctx.shadowBlur=0;
+
+ // BLOCK
+ blocks.forEach(b=>{
+  ctx.fillStyle="purple";
+  ctx.fillRect(b.x-cameraX,b.y,30,30);
+ });
+
+ // SPIKE
+ spikes.forEach(s=>{
+  ctx.shadowBlur=lowDetail?0:15;
+  ctx.shadowColor="red";
+  ctx.fillStyle="red";
+  ctx.fillRect(s.x-cameraX,s.y,30,30);
+  ctx.shadowBlur=0;
+ });
+
+ // PAD
+ pads.forEach(p=>{
+  ctx.shadowBlur=15;
+  ctx.shadowColor="yellow";
+  ctx.fillStyle="yellow";
+  ctx.fillRect(p.x-cameraX,p.y,30,30);
+  ctx.shadowBlur=0;
+ });
+
+ // PORTAL
+ portals.forEach(p=>{
+  ctx.shadowBlur=20;
+  ctx.shadowColor="lime";
+  ctx.fillStyle="lime";
+  ctx.fillRect(p.x-cameraX,p.y,30,30);
+  ctx.shadowBlur=0;
+ });
+}
+
+// ===== LOOP =====
+function loop(t){
+ calcFPS(t);
+ update();
+ draw();
+ requestAnimationFrame(loop);
+}
+loop();
+</script>
+
+</body>
+</html>
